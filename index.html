@@ -8,7 +8,9 @@
 <style>
 :root{--ink:#15171c;--mute:#5d6370;--line:#dfe2e8;--blue:#2747d6;--red:#d8361f;--panel:#f3f4f7}
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 Archivo,system-ui,Arial,sans-serif;color:var(--ink);background:#fff}
-.wrap{max-width:560px;margin:0 auto;padding:24px 18px 48px}h1{font-size:30px;line-height:1.1;margin:0 0 6px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);max-width:560px;margin:0 auto;font-size:15px}
+.top a{color:var(--blue);font-weight:600;text-decoration:none}.top .who{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.wrap{max-width:560px;margin:0 auto;padding:20px 18px 48px}h1{font-size:30px;line-height:1.1;margin:0 0 6px}h3{margin:18px 0 6px;font-size:18px}
 .mute{color:var(--mute)}.card{border:2px solid var(--ink);border-radius:14px;overflow:hidden;margin-top:14px}
 .hd{background:var(--blue);color:#fff;padding:16px 18px}.hd small{font-weight:700;letter-spacing:.5px}.hd h2{margin:2px 0 0;font-size:24px;line-height:1.15}
 .bd{padding:18px;display:grid;gap:12px}label{display:grid;gap:4px;font-weight:600;font-size:14px}
@@ -16,17 +18,20 @@ input{font:16px Archivo,system-ui,Arial,sans-serif;min-height:46px;padding:8px 1
 input:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 button,.lbtn{font:700 16px Archivo,system-ui,Arial,sans-serif;min-height:48px;border:0;border-radius:10px;background:var(--blue);color:#fff;cursor:pointer;padding:0 18px;display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;width:100%}
 button:disabled{opacity:.5}.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--ink);border-radius:10px;overflow:hidden}.tabs button{border-radius:0;background:#fff;color:var(--ink);min-height:44px}.tabs button.on{background:var(--ink);color:#fff}
 .pill{display:inline-block;white-space:nowrap;font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px}.in{background:#e3f4ea;color:#17663a}.out{background:#e8ecfd;color:var(--blue)}.late{background:var(--red);color:#fff}
 .msg{padding:12px 14px;border-radius:10px;background:var(--panel)}.err{background:#fde2dd;color:#8f1d10}
 .big{font-size:22px;font-weight:800}.due{border:3px solid var(--red);color:var(--red);border-radius:10px;padding:12px;text-align:center}.due b{display:block;font-size:32px;line-height:1.1}
-.list a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.list a,.loan{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.loan button{width:auto;min-height:40px;font-size:14px;padding:0 12px}
 .labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}.lab{border:1px dashed #999;border-radius:8px;padding:8px;text-align:center;break-inside:avoid}.lab svg{width:100%;height:auto;display:block}.lab b{display:block;font-size:14px}.lab span{font-size:11px;color:#555}
 .spin{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}@keyframes s{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
-@media print{.noprint{display:none}.wrap{max-width:none;padding:0}.labels{grid-template-columns:repeat(4,1fr)}}
+@media print{.noprint,.top{display:none}.wrap{max-width:none;padding:0}.labels{grid-template-columns:repeat(4,1fr)}}
 </style>
 </head>
 <body>
+<nav class="top noprint" id="top"><a href="./">📚 Book lending</a><span class="who" id="who"></span></nav>
 <div class="wrap" id="app"><p class="mute"><span class="spin"></span>Loading…</p></div>
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
@@ -40,93 +45,159 @@ const app = document.getElementById("app");
 const HERE = location.origin + location.pathname;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const params = new URLSearchParams(location.search);
+const spin = t => `<span class="spin"></span>${t}`;
 
-// credentials:"omit" sends no Google cookies, so several signed-in accounts don't matter.
-async function api(query, body) {
+/* ---------- Login kept on this phone ---------- */
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+let session = store.get("bl_session");          // {token, member:{id,name,phone,email}}
+const setSession = s => { session = s; store.set("bl_session", s); topbar(); };
+function topbar() {
+  document.getElementById("who").innerHTML = session
+    ? `<span>Hi, <b>${esc(session.member.name.split(" ")[0])}</b></span><a href="?page=mine">My books</a><a href="#" id="lo">Log out</a>`
+    : `<a href="?page=account">Log in / Sign up</a>`;
+  const lo = document.getElementById("lo");
+  if (lo) lo.onclick = e => { e.preventDefault(); setSession(null); location.href = HERE; };
+}
+
+/* ---------- Talking to the Google Sheet ---------- */
+// credentials:"omit" sends no Google cookies, so several signed-in Google accounts don't matter.
+async function api(body) {
   const opts = body
     ? {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "text/plain;charset=utf-8"}, credentials: "omit", redirect: "follow"}
     : {credentials: "omit", redirect: "follow"};
   let res;
-  try { res = await fetch(API + (query ? "?" + query : ""), opts); }
+  try { res = await fetch(body ? API : API + "?action=list", opts); }
   catch (e) { throw new Error("Can't reach the book list. Check your internet and try again."); }
   let j; try { j = await res.json(); } catch (e) { throw new Error("The book system didn't answer properly. Ask the owner to check the Apps Script deployment."); }
-  if (!j.ok) throw new Error(j.error || "Something went wrong.");
+  if (!j.ok) { const err = new Error(j.error || "Something went wrong."); if (j.auth) { err.auth = true; setSession(null); } throw err; }
   return j.data;
 }
 const showErr = m => { app.innerHTML = `<div class="msg err">${esc(m)}</div>`; };
 const status = b => b.out ? (b.overdue ? '<span class="pill late">Overdue</span>' : '<span class="pill out">Borrowed</span>') : '<span class="pill in">Available</span>';
 const note = (m, bad) => { const n = document.getElementById("note"); if (n) n.innerHTML = m ? `<div class="msg${bad ? " err" : ""}">${esc(m)}</div>` : ""; };
 
-/* ---------- Home: list of books ---------- */
+/* ---------- Sign up / log in (rendered into any element) ---------- */
+function authForm(el, title, then) {
+  let mode = "signup";
+  const draw = () => {
+    el.innerHTML = `${title ? `<p style="margin:0"><b>${esc(title)}</b></p>` : ""}
+      <div class="tabs"><button id="tS" class="${mode === "signup" ? "on" : ""}">Sign up</button><button id="tL" class="${mode === "login" ? "on" : ""}">Log in</button></div>
+      ${mode === "signup" ? '<label>Your name<input id="aN" autocomplete="name" maxlength="60"></label>' : ""}
+      <label>Phone number<input id="aP" type="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 012-345 6789"></label>
+      ${mode === "signup" ? '<label>Email (optional – for receipts)<input id="aE" type="email" autocomplete="email" maxlength="100"></label>' : ""}
+      <label>Password${mode === "signup" ? " (at least 6 characters)" : ""}<input id="aW" type="password" autocomplete="${mode === "signup" ? "new-password" : "current-password"}"></label>
+      <button id="aGo">${mode === "signup" ? "Create my account" : "Log in"}</button><div id="note"></div>
+      <p class="mute" style="margin:0;font-size:14px">${mode === "login" ? "Forgot your password? Ask the book owner to reset it." : "Your details are only seen by the book owner."}</p>`;
+    document.getElementById("tS").onclick = () => { mode = "signup"; draw(); };
+    document.getElementById("tL").onclick = () => { mode = "login"; draw(); };
+    const go = document.getElementById("aGo"), v = id => (document.getElementById(id) || {}).value || "";
+    go.onclick = async () => {
+      go.disabled = true; go.innerHTML = spin("Please wait…"); note("");
+      try {
+        const r = await api(mode === "signup"
+          ? {action: "signup", name: v("aN"), phone: v("aP"), email: v("aE").trim(), password: v("aW")}
+          : {action: "login", phone: v("aP"), password: v("aW")});
+        setSession(r); then();
+      } catch (e) { go.disabled = false; go.textContent = mode === "signup" ? "Create my account" : "Log in"; note(e.message, true); }
+    };
+  };
+  draw();
+}
+
+/* ---------- Home: list of books (no names) ---------- */
 async function home() {
   try {
-    const d = await api("action=list");
-    app.innerHTML = `<h1>Book shelf</h1><p class="mute">Borrowers scan the QR code stuck inside a book, which opens that book's borrow form.</p>
-      <p class="noprint"><a class="lbtn" href="${esc(HERE)}?page=labels">🖨 Print QR labels for the books</a></p>
-      <div class="list">${d.books.map(b => `<a href="${esc(HERE)}?book=${encodeURIComponent(b.id)}"><span><b>${esc(b.title)}</b>${b.author ? ` <span class="mute">· ${esc(b.author)}</span>` : ""}${b.out ? `<br><span class="mute">Due back ${esc(b.due)}</span>` : ""}</span>${status(b)}</a>`).join("")}</div>`;
+    const d = await api();
+    app.innerHTML = `<h1>Book shelf</h1><p class="mute">Scan the QR code inside a book to borrow it.</p>
+      <p class="noprint"><a class="lbtn ghost" href="?page=labels">🖨 Print QR labels for the books</a></p>
+      <div class="list">${d.books.map(b => `<a href="?book=${encodeURIComponent(b.id)}"><span><b>${esc(b.title)}</b>${b.author ? ` <span class="mute">· ${esc(b.author)}</span>` : ""}${b.out ? `<br><span class="mute">Expected back ${esc(b.due)}</span>` : ""}</span>${status(b)}</a>`).join("")}</div>`;
   } catch (e) { showErr(e.message); }
 }
 
-/* ---------- One book: borrow or return ---------- */
+/* ---------- One book ---------- */
 async function book(id) {
-  let d; try { d = await api("action=book&id=" + encodeURIComponent(id)); } catch (e) { showErr(e.message); return; }
+  let d; try { d = await api({action: "book", id, token: session && session.token}); } catch (e) { showErr(e.message); return; }
   const b = d.book;
   if (!b) { showErr("This QR code is not one of the books (" + id + ")."); return; }
+  if (session && !d.member) setSession(null);   // login expired
   const head = `<div class="hd"><small>${esc(b.id)}</small><h2>${esc(b.title)}</h2>${b.author ? `<div>${esc(b.author)}</div>` : ""}</div>`;
-  if (!b.out) {
-    app.innerHTML = `<p class="mute" style="margin:0">Book lending</p><div class="card">${head}<div class="bd">
-      <div>${status(b)}</div><p style="margin:0">Borrow this book for <b>${d.days} days</b>.</p>
-      <label>Your name<input id="nm" autocomplete="name" maxlength="60"></label>
-      ${d.askContact ? '<label>Phone number<input id="ct" type="tel" autocomplete="tel" maxlength="40"></label>' : ""}
-      ${d.askEmail ? '<label>Email (optional – to also get the receipt by email)<input id="em" type="email" autocomplete="email" maxlength="100"></label>' : ""}
-      <button id="go">Borrow this book</button><div id="note"></div></div></div>`;
-    const go = document.getElementById("go");
-    go.onclick = async () => {
-      const nm = document.getElementById("nm").value.trim();
-      const ct = document.getElementById("ct"), em = document.getElementById("em");
-      if (!nm) { note("Please type your name.", true); document.getElementById("nm").focus(); return; }
-      note(""); go.disabled = true; go.innerHTML = '<span class="spin"></span>Saving…';
-      try {
-        const r = await api("", {action: "lend", id, name: nm, contact: ct ? ct.value : "", email: em ? em.value.trim() : ""});
-        done(r, em ? em.value.trim() : "");
-      } catch (e) { go.disabled = false; go.textContent = "Borrow this book"; note(e.message, true); }
-    };
-  } else {
-    app.innerHTML = `<p class="mute" style="margin:0">Book lending</p><div class="card">${head}<div class="bd">
-      <div>${status(b)}</div><p style="margin:0">Borrowed by <b>${esc(b.who)}</b>, due back <b>${esc(b.due)}</b>.</p>
-      <hr style="border:0;border-top:1px solid var(--line);width:100%"><p class="mute" style="margin:0">Giving it back? The owner marks it returned:</p>
+  const returnBox = `<hr style="border:0;border-top:1px solid var(--line);width:100%"><p class="mute" style="margin:0">Giving it back? The owner marks it returned:</p>
       ${d.needPin ? '<label>Owner PIN<input id="pin" type="password" inputmode="numeric" autocomplete="off"></label>' : ""}
-      <button id="ret" class="ghost">Mark as returned</button><div id="note"></div></div></div>`;
-    const ret = document.getElementById("ret");
-    ret.onclick = async () => {
-      const p = document.getElementById("pin");
-      ret.disabled = true; ret.innerHTML = '<span class="spin"></span>Saving…';
-      try {
-        const r = await api("", {action: "return", id, pin: p ? p.value : ""});
-        app.innerHTML = `<div class="card"><div class="hd"><small>${esc(id)}</small><h2>${esc(r.title)}</h2></div><div class="bd"><div class="big">Back on the shelf ✓</div><p style="margin:0">Thanks for returning it.</p></div></div>`;
-      } catch (e) { ret.disabled = false; ret.textContent = "Mark as returned"; note(e.message, true); }
-    };
+      <button id="ret" class="ghost">Mark as returned</button><div id="note"></div>`;
+  let body;
+  if (d.mine) {
+    body = `<div class="big">You have this book</div><div class="due">Please return by<b>${esc(d.mine.due)}</b><small>dd/mm/yyyy</small></div>
+      <button id="dl">📄 Download my receipt</button>${returnBox}`;
+  } else if (b.out) {
+    body = `<div>${status(b)}</div><p style="margin:0">This book is currently borrowed.<br>${b.overdue ? "It should be back soon." : `Expected back after <b>${esc(b.due)}</b>.`}</p>${returnBox}`;
+  } else if (d.member) {
+    body = `<div>${status(b)}</div><p style="margin:0">Borrow this book for <b>${d.days} days</b>.</p>
+      <div class="msg">Borrowing as <b>${esc(d.member.name)}</b> · ${esc(d.member.phone)}</div>
+      <button id="go">Borrow this book</button><div id="note"></div>`;
+  } else {
+    body = `<div>${status(b)}</div><div id="auth" style="display:grid;gap:12px"></div>`;
   }
+  app.innerHTML = `<div class="card">${head}<div class="bd">${body}</div></div>`;
+  const authEl = document.getElementById("auth");
+  if (authEl) authForm(authEl, "Sign up or log in to borrow this book", () => book(id));
+  const dl = document.getElementById("dl");
+  if (dl) dl.onclick = () => savePdf(d.mine);
+  const go = document.getElementById("go");
+  if (go) go.onclick = async () => {
+    go.disabled = true; go.innerHTML = spin("Saving…"); note("");
+    try { done(await api({action: "lend", id, token: session && session.token})); }
+    catch (e) { if (e.auth) { book(id); return; } go.disabled = false; go.textContent = "Borrow this book"; note(e.message, true); }
+  };
+  const ret = document.getElementById("ret");
+  if (ret) ret.onclick = async () => {
+    const p = document.getElementById("pin");
+    ret.disabled = true; ret.innerHTML = spin("Saving…");
+    try {
+      const r = await api({action: "return", id, pin: p ? p.value : ""});
+      app.innerHTML = `<div class="card"><div class="hd"><small>${esc(id)}</small><h2>${esc(r.title)}</h2></div><div class="bd"><div class="big">Back on the shelf ✓</div><p style="margin:0">Thanks for returning it.</p></div></div>`;
+    } catch (e) { ret.disabled = false; ret.textContent = "Mark as returned"; note(e.message, true); }
+  };
 }
 
-/* ---------- After borrowing: receipt ---------- */
-function done(r, email) {
+/* ---------- After borrowing ---------- */
+function done(r) {
   app.innerHTML = `<div class="card"><div class="hd"><small>${esc(r.id)} · ${esc(r.no)}</small><h2>${esc(r.title)}</h2></div><div class="bd">
     <div class="big">Enjoy the book, ${esc(r.name.split(" ")[0])}!</div>
     <div class="due">Please return by<b>${esc(r.due)}</b><small>dd/mm/yyyy</small></div>
     <button id="dl">📄 Download PDF receipt</button>
     <button id="op" class="ghost">Open receipt</button>
-    <p class="mute" style="margin:0">Download it or open it, then save or share it so you remember the date.</p>
-    ${r.emailed ? `<div class="msg">We also emailed the receipt to ${esc(email)}.</div>` : email ? `<div class="msg">The email couldn't be sent, so please download the receipt.</div>` : ""}
+    ${r.emailed ? `<div class="msg">We also emailed the receipt to ${esc(r.email)}.</div>` : ""}
+    <p class="mute" style="margin:0">You can see this book and download the receipt again any time in <a href="?page=mine">My books</a>.</p>
     </div></div>`;
-  let pdf = null;
-  const make = () => pdf || (pdf = receiptPdf(r));
-  const file = "Receipt " + r.no + " " + r.title.replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 40) + ".pdf";
-  document.getElementById("dl").onclick = () => { try { make().save(file); } catch (e) { alert("Couldn't make the PDF: " + e.message); } };
-  document.getElementById("op").onclick = () => { try { const u = make().output("bloburl"); if (!window.open(u, "_blank")) location.href = u; } catch (e) {} };
+  document.getElementById("dl").onclick = () => savePdf(r);
+  document.getElementById("op").onclick = () => { try { const u = receiptPdf(r).output("bloburl"); if (!window.open(u, "_blank")) location.href = u; } catch (e) {} };
 }
 
-// Draw the receipt on a canvas (works for any language), then put it in an A5 PDF.
+/* ---------- My books ---------- */
+async function mine() {
+  if (!session) { account("Log in to see your books", () => mine()); return; }
+  let d; try { d = await api({action: "me", token: session.token}); }
+  catch (e) { if (e.auth) { account("Please log in again", () => mine()); return; } showErr(e.message); return; }
+  const now = d.loans.filter(l => l.out), past = d.loans.filter(l => !l.out);
+  const row = (l, i) => `<div class="loan"><span><b>${esc(l.title)}</b><br><span class="mute">${l.out ? `Return by ${esc(l.due)}` : `Returned ${esc(l.returned)}`}</span>${l.overdue ? ' <span class="pill late">Overdue</span>' : ""}</span><button class="ghost" data-i="${i}">📄 Receipt</button></div>`;
+  app.innerHTML = `<h1>My books</h1><p class="mute">${esc(d.member.name)} · ${esc(d.member.phone)}${d.member.email ? " · " + esc(d.member.email) : ""}</p>
+    <h3>Borrowed now (${now.length} of ${d.maxBooks})</h3>${now.length ? now.map(l => row(l, d.loans.indexOf(l))).join("") : '<p class="mute">You have no books right now. Scan a book\'s QR code to borrow it.</p>'}
+    ${past.length ? `<h3>Returned</h3>${past.map(l => row(l, d.loans.indexOf(l))).join("")}` : ""}`;
+  app.querySelectorAll("button[data-i]").forEach(bt => bt.onclick = () => savePdf(d.loans[+bt.dataset.i]));
+}
+function account(title, then) {
+  app.innerHTML = `<h1>${esc(title || "Your account")}</h1><div class="card"><div class="bd" id="auth"></div></div>`;
+  authForm(document.getElementById("auth"), "", then || (() => { location.href = "?page=mine"; }));
+}
+
+/* ---------- Receipt PDF (made on the phone) ---------- */
+function savePdf(r) {
+  try { receiptPdf(r).save("Receipt " + r.no + " " + String(r.title).replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 40) + ".pdf"); }
+  catch (e) { note("Couldn't make the PDF: " + e.message, true); }
+}
 function receiptPdf(r) {
   const W = 1240, H = 1754, c = document.createElement("canvas"); c.width = W; c.height = H;
   const x = c.getContext("2d"), F = "Archivo, -apple-system, Roboto, 'Segoe UI', 'Noto Sans', Arial, sans-serif";
@@ -154,6 +225,7 @@ function receiptPdf(r) {
   x.font = "bold 130px " + F; x.fillText(r.due, W / 2, y + 225);
   x.fillStyle = "#5d6370"; x.font = "30px " + F; x.fillText("(dd/mm/yyyy)", W / 2, y + 285);
   x.textAlign = "left"; y += 420;
+  if (r.returned) { x.fillStyle = "#17663a"; x.font = "bold 40px " + F; x.fillText("Returned on " + r.returned + " ✓", 100, y); y += 80; }
   if (r.owner || r.ownerPhone) {
     x.fillStyle = "#15171c"; x.font = "36px " + F;
     x.fillText("Book owner: " + [r.owner, r.ownerPhone].filter(Boolean).join(" · "), 100, y); y += 70;
@@ -168,7 +240,7 @@ function receiptPdf(r) {
 /* ---------- QR labels (they always point at this page) ---------- */
 async function labels() {
   try {
-    const d = await api("action=list");
+    const d = await api();
     app.innerHTML = `<div class="noprint"><h1>QR labels</h1><p class="mute">Print this page (Ctrl+P or Cmd+P), cut out each label and stick it inside its book.</p><p><button id="pr" style="width:auto">Print labels</button></p></div>
       <div class="labels">${d.books.map(b => { const q = qrcode(0, "M"); q.addData(HERE + "?book=" + b.id); q.make();
         return `<div class="lab">${q.createSvgTag({cellSize: 4, margin: 2, scalable: true})}<b>${esc(b.title)}</b><span>${esc(b.id)} · scan to borrow</span></div>`; }).join("")}</div>`;
@@ -176,7 +248,11 @@ async function labels() {
   } catch (e) { showErr(e.message); }
 }
 
-if (params.get("page") === "labels") labels();
+topbar();
+const pg = params.get("page");
+if (pg === "labels") labels();
+else if (pg === "mine") mine();
+else if (pg === "account") session ? mine() : account("Your account");
 else if (params.get("book")) book(params.get("book").toUpperCase().trim());
 else home();
 }
