@@ -9,7 +9,7 @@
 :root{--ink:#15171c;--mute:#5d6370;--line:#dfe2e8;--blue:#2747d6;--red:#d8361f;--panel:#f3f4f7}
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 Archivo,system-ui,Arial,sans-serif;color:var(--ink);background:#fff}
 .top{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);max-width:560px;margin:0 auto;font-size:14px}.top>a{white-space:nowrap}
-.top a{color:var(--blue);font-weight:600;text-decoration:none}.top .who{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;white-space:nowrap}
+.top a{color:var(--blue);font-weight:600;text-decoration:none}.top .who{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;white-space:nowrap}
 .wrap{max-width:560px;margin:0 auto;padding:20px 18px 48px}h1{font-size:30px;line-height:1.1;margin:0 0 6px}h3{margin:18px 0 6px;font-size:18px}
 .mute{color:var(--mute)}.card{border:2px solid var(--ink);border-radius:14px;overflow:hidden;margin-top:14px}
 .hd{background:var(--blue);color:#fff;padding:16px 18px}.hd small{font-weight:700;letter-spacing:.5px}.hd h2{margin:2px 0 0;font-size:24px;line-height:1.15}
@@ -54,11 +54,15 @@ const store = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 let session = store.get("bl_session");          // {token, member:{id,name,phone,email}}
+let admin = store.get("bl_admin");              // {token} — hanya di telefon admin
 const setSession = s => { session = s; store.set("bl_session", s); topbar(); };
+const setAdmin = a => { admin = a; store.set("bl_admin", a); topbar(); };
 function topbar() {
-  document.getElementById("who").innerHTML = session
+  let h = admin ? `<a href="?page=admin">🔑 Admin</a>` : "";
+  h += session
     ? `<span>Hai, <b>${esc(session.member.name.split(" ")[0])}</b></span><a href="?page=mine">Buku saya</a><a href="#" id="lo">Log keluar</a>`
-    : `<a href="?page=account">Log masuk / Daftar</a>`;
+    : admin ? "" : `<a href="?page=account">Log masuk / Daftar</a>`;
+  document.getElementById("who").innerHTML = h;
   const lo = document.getElementById("lo");
   if (lo) lo.onclick = e => { e.preventDefault(); setSession(null); location.href = HERE; };
 }
@@ -66,14 +70,12 @@ function topbar() {
 /* ---------- Talking to the Google Sheet ---------- */
 // credentials:"omit" sends no Google cookies, so several signed-in Google accounts don't matter.
 async function api(body) {
-  const opts = body
-    ? {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "text/plain;charset=utf-8"}, credentials: "omit", redirect: "follow"}
-    : {credentials: "omit", redirect: "follow"};
+  const opts = {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "text/plain;charset=utf-8"}, credentials: "omit", redirect: "follow"};
   let res;
-  try { res = await fetch(body ? API : API + "?action=list", opts); }
+  try { res = await fetch(API, opts); }
   catch (e) { throw new Error("Tidak dapat menghubungi senarai buku. Semak sambungan internet dan cuba lagi."); }
   let j; try { j = await res.json(); } catch (e) { throw new Error("Sistem buku tidak memberi jawapan yang betul. Minta pemilik buku semak deployment Apps Script."); }
-  if (!j.ok) { const err = new Error(j.error || "Ada masalah. Sila cuba lagi."); if (j.auth) { err.auth = true; setSession(null); } throw err; }
+  if (!j.ok) { const err = new Error(j.error || "Ada masalah. Sila cuba lagi."); if (j.auth) { err.auth = true; if (j.admin) setAdmin(null); else setSession(null); } throw err; }
   return j.data;
 }
 const showErr = m => { app.innerHTML = `<div class="msg err">${esc(m)}</div>`; };
@@ -108,24 +110,58 @@ function authForm(el, title, then) {
   draw();
 }
 
-/* ---------- Home: list of books (no names) ---------- */
+/* ---------- Laman utama: ahli sahaja (tiada nama peminjam) ---------- */
+function welcome() {
+  app.innerHTML = `<h1>Pinjaman Buku</h1><p class="mute" style="margin-top:0">Untuk meminjam, imbas kod QR di dalam buku. Log masuk untuk melihat rak buku dan buku anda.</p><div class="card"><div class="bd" id="auth"></div></div>`;
+  authForm(document.getElementById("auth"), "", () => home());
+}
 async function home() {
+  if (!session) { if (admin) { adminPage(); return; } welcome(); return; }
   try {
-    const d = await api();
-    app.innerHTML = `<h1>Rak buku</h1><p class="mute">Imbas kod QR di dalam buku untuk meminjamnya.</p>
-      <p class="noprint"><a class="lbtn ghost" href="?page=labels">🖨 Cetak label kod QR</a></p>
-      <div class="list">${d.books.map(b => `<a href="?book=${encodeURIComponent(b.id)}"><span><b>${esc(b.title)}</b>${b.author ? ` <span class="mute">· ${esc(b.author)}</span>` : ""}${b.out ? `<br><span class="mute">Dijangka dipulangkan ${esc(b.due)}</span>` : ""}</span>${status(b)}</a>`).join("")}</div>`;
-  } catch (e) { showErr(e.message); }
+    const d = await api({action: "list", token: session.token});
+    const ada = d.books.filter(b => !b.out).length;
+    app.innerHTML = `<h1>Rak buku</h1><p class="mute" style="margin-top:0">${ada} daripada ${d.books.length} buku ada di rak. Untuk meminjam, ambil buku dan imbas kod QR di dalamnya.</p>
+      <div class="list">${d.books.map(b => `<div class="loan"><span><b>${esc(b.title)}</b>${b.author ? ` <span class="mute">· ${esc(b.author)}</span>` : ""}${b.out ? `<br><span class="mute">Dijangka dipulangkan ${esc(b.due)}</span>` : ""}</span>${status(b)}</div>`).join("")}</div>`;
+  } catch (e) { if (e.auth) { welcome(); return; } showErr(e.message); }
+}
+
+/* ---------- Admin sahaja ---------- */
+function adminLogin(title, then) {
+  app.innerHTML = `<h1>${esc(title)}</h1><div class="card"><div class="bd">
+    <label>PIN pemilik<input id="apin" type="password" inputmode="numeric" autocomplete="off"></label>
+    <button id="ago">Masuk sebagai admin</button><div id="note"></div>
+    <p class="mute" style="margin:0;font-size:14px">PIN ada dalam Google Sheet, tab Tetapan, sel B2.</p></div></div>`;
+  const go = document.getElementById("ago"), pin = document.getElementById("apin");
+  pin.focus();
+  const run = async () => {
+    go.disabled = true; go.innerHTML = spin("Menyemak…"); note("");
+    try { const r = await api({action: "admin", pin: pin.value}); setAdmin({token: r.adminToken}); then(); }
+    catch (e) { go.disabled = false; go.textContent = "Masuk sebagai admin"; note(e.message, true); }
+  };
+  go.onclick = run; pin.onkeydown = e => { if (e.key === "Enter") run(); };
+}
+async function adminPage() {
+  if (!admin) { adminLogin("Admin", adminPage); return; }
+  let d; try { d = await api({action: "list", adminToken: admin.token}); }
+  catch (e) { if (e.auth) { adminLogin("Sila masuk semula sebagai admin", adminPage); return; } showErr(e.message); return; }
+  const out = d.books.filter(b => b.out), late = out.filter(b => b.overdue);
+  app.innerHTML = `<h1>Papan admin</h1>
+    <p style="margin-top:0"><b>${d.books.length - out.length}</b> di rak · <b>${out.length}</b> dipinjam · <b style="color:var(--red)">${late.length}</b> lewat</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px" class="noprint"><a class="lbtn" href="?page=labels">🖨 Cetak label QR</a><button id="ax" class="ghost">Keluar admin</button></div>
+    <h3>Semua buku</h3><p class="mute" style="margin:0">Tekan sesebuah buku untuk tandakan sudah dipulangkan.</p>
+    <div class="list">${d.books.map(b => `<a href="?book=${encodeURIComponent(b.id)}"><span><b>${esc(b.id)} · ${esc(b.title)}</b>${b.out ? `<br><span class="mute">${esc(b.who)} · ${esc(b.phone)}<br>Pulang selewat-lewatnya ${esc(b.due)}</span>` : ""}</span>${status(b)}</a>`).join("")}</div>`;
+  document.getElementById("ax").onclick = () => { setAdmin(null); location.href = HERE; };
 }
 
 /* ---------- One book ---------- */
 async function book(id) {
-  let d; try { d = await api({action: "book", id, token: session && session.token}); } catch (e) { showErr(e.message); return; }
+  let d; try { d = await api({action: "book", id, token: session && session.token, adminToken: admin && admin.token}); } catch (e) { showErr(e.message); return; }
   const b = d.book;
   if (!b) { showErr("Kod QR ini bukan salah satu buku (" + id + ")."); return; }
   if (session && !d.member) setSession(null);   // login expired
+  if (admin && !d.admin) setAdmin(null);         // PIN ditukar / tamat
   const head = `<div class="hd"><small>${esc(b.id)}</small><h2>${esc(b.title)}</h2>${b.author ? `<div>${esc(b.author)}</div>` : ""}</div>`;
-  const returnBox = `<hr style="border:0;border-top:1px solid var(--line);width:100%">
+  const returnBox = d.admin ? `<hr style="border:0;border-top:1px solid var(--line);width:100%"><button id="ret">✓ Tandakan sudah dipulangkan</button><div id="note"></div>` : `<hr style="border:0;border-top:1px solid var(--line);width:100%">
       <p class="mute" style="margin:0">Mahu memulangkan buku ini? Serahkan buku kepada pemiliknya. Pemilik akan menandakannya sudah dipulangkan.</p>
       <button id="own" class="ghost">🔑 Pemilik: tandakan sudah dipulangkan</button>
       <div id="ownBox" hidden style="display:grid;gap:12px">
@@ -135,6 +171,8 @@ async function book(id) {
   if (d.mine) {
     body = `<div class="big">Buku ini ada pada anda</div><div class="due">Sila pulangkan selewat-lewatnya<b>${esc(d.mine.due)}</b><small>hh/bb/tttt</small></div>
       <button id="dl">📄 Muat turun resit saya</button>${returnBox}`;
+  } else if (b.out && d.admin && d.borrower) {
+    body = `<div>${status(b)} <span class="pill out">Paparan admin</span></div><p style="margin:0">Dipinjam oleh <b>${esc(d.borrower.name)}</b> · ${esc(d.borrower.phone)}<br>Pulang selewat-lewatnya <b>${esc(b.due)}</b>.</p>${returnBox}`;
   } else if (b.out) {
     body = `<div>${status(b)}</div><p style="margin:0">Buku ini sedang dipinjam.<br>${b.overdue ? "Buku ini sepatutnya dipulangkan tidak lama lagi." : `Dijangka dipulangkan sebelum <b>${esc(b.due)}</b>.`}</p>${returnBox}`;
   } else if (d.member) {
@@ -162,9 +200,9 @@ async function book(id) {
     const p = document.getElementById("pin");
     ret.disabled = true; ret.innerHTML = spin("Menyimpan…");
     try {
-      const r = await api({action: "return", id, pin: p ? p.value : ""});
-      app.innerHTML = `<div class="card"><div class="hd"><small>${esc(id)}</small><h2>${esc(r.title)}</h2></div><div class="bd"><div class="big">Kembali ke rak ✓</div><p style="margin:0">Buku ini sudah ditandakan dipulangkan. Terima kasih!</p></div></div>`;
-    } catch (e) { ret.disabled = false; ret.textContent = "Tandakan sudah dipulangkan"; note(e.message, true); }
+      const r = await api({action: "return", id, pin: p ? p.value : "", adminToken: admin && admin.token});
+      app.innerHTML = `<div class="card"><div class="hd"><small>${esc(id)}</small><h2>${esc(r.title)}</h2></div><div class="bd"><div class="big">Kembali ke rak ✓</div><p style="margin:0">Buku ini sudah ditandakan dipulangkan. Terima kasih!</p>${admin ? '<a class="lbtn ghost" href="?page=admin">Kembali ke papan admin</a>' : ""}</div></div>`;
+    } catch (e) { if (e.auth) { book(id); return; } ret.disabled = false; ret.textContent = "Tandakan sudah dipulangkan"; note(e.message, true); }
   };
 }
 
@@ -245,18 +283,20 @@ function receiptPdf(r) {
 
 /* ---------- QR labels (they always point at this page) ---------- */
 async function labels() {
+  if (!admin) { adminLogin("Hanya admin boleh mencetak label QR", labels); return; }
   try {
-    const d = await api();
+    const d = await api({action: "list", adminToken: admin.token});
     app.innerHTML = `<div class="noprint"><h1>Label kod QR</h1><p class="mute">Cetak halaman ini (Ctrl+P atau Cmd+P), gunting setiap label dan lekatkan di dalam buku yang betul.</p><p><button id="pr" style="width:auto">Cetak label</button></p></div>
       <div class="labels">${d.books.map(b => { const q = qrcode(0, "M"); q.addData(HERE + "?book=" + b.id); q.make();
         return `<div class="lab">${q.createSvgTag({cellSize: 4, margin: 2, scalable: true})}<b>${esc(b.title)}</b><span>${esc(b.id)} · imbas untuk pinjam</span></div>`; }).join("")}</div>`;
     document.getElementById("pr").onclick = () => window.print();
-  } catch (e) { showErr(e.message); }
+  } catch (e) { if (e.auth) { adminLogin("Sila masuk semula sebagai admin", labels); return; } showErr(e.message); }
 }
 
 topbar();
 const pg = params.get("page");
 if (pg === "labels") labels();
+else if (pg === "admin") adminPage();
 else if (pg === "mine") mine();
 else if (pg === "account") session ? mine() : account("Akaun anda");
 else if (params.get("book")) book(params.get("book").toUpperCase().trim());
