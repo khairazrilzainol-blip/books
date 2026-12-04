@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book Lending</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#15171c;--mute:#5d6370;--line:#dfe2e8;--blue:#2747d6;--red:#d8361f;--panel:#f3f4f7}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 Archivo,system-ui,Arial,sans-serif;color:var(--ink);background:#fff}
+.wrap{max-width:560px;margin:0 auto;padding:24px 18px 48px}h1{font-size:30px;line-height:1.1;margin:0 0 6px}
+.mute{color:var(--mute)}.card{border:2px solid var(--ink);border-radius:14px;overflow:hidden;margin-top:14px}
+.hd{background:var(--blue);color:#fff;padding:16px 18px}.hd small{font-weight:700;letter-spacing:.5px}.hd h2{margin:2px 0 0;font-size:24px;line-height:1.15}
+.bd{padding:18px;display:grid;gap:12px}label{display:grid;gap:4px;font-weight:600;font-size:14px}
+input{font:16px Archivo,system-ui,Arial,sans-serif;min-height:46px;padding:8px 12px;border:1.5px solid var(--line);border-radius:10px;width:100%}
+input:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button,.lbtn{font:700 16px Archivo,system-ui,Arial,sans-serif;min-height:48px;border:0;border-radius:10px;background:var(--blue);color:#fff;cursor:pointer;padding:0 18px;display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;width:100%}
+button:disabled{opacity:.5}.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
+.pill{display:inline-block;white-space:nowrap;font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px}.in{background:#e3f4ea;color:#17663a}.out{background:#e8ecfd;color:var(--blue)}.late{background:var(--red);color:#fff}
+.msg{padding:12px 14px;border-radius:10px;background:var(--panel)}.err{background:#fde2dd;color:#8f1d10}
+.big{font-size:22px;font-weight:800}.due{border:3px solid var(--red);color:var(--red);border-radius:10px;padding:12px;text-align:center}.due b{display:block;font-size:32px;line-height:1.1}
+.list a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}.lab{border:1px dashed #999;border-radius:8px;padding:8px;text-align:center;break-inside:avoid}.lab svg{width:100%;height:auto;display:block}.lab b{display:block;font-size:14px}.lab span{font-size:11px;color:#555}
+.spin{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:s 1s linear infinite;vertical-align:-3px;margin-right:8px}@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+@media print{.noprint{display:none}.wrap{max-width:none;padding:0}.labels{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="mute"><span class="spin"></span>Loading…</p></div>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+{
+// Your Google Apps Script web app link (the one ending in /exec).
+const API = "https://script.google.com/macros/s/AKfycbzicQ6aXVb_SJGTK1mdMMN1xzOgnuPTCYD8bL_sWLFotq6z7C3bZ2IfNZeSgqNcaZJ2/exec";
+
+const app = document.getElementById("app");
+const HERE = location.origin + location.pathname;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const params = new URLSearchParams(location.search);
+
+// credentials:"omit" sends no Google cookies, so several signed-in accounts don't matter.
+async function api(query, body) {
+  const opts = body
+    ? {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "text/plain;charset=utf-8"}, credentials: "omit", redirect: "follow"}
+    : {credentials: "omit", redirect: "follow"};
+  let res;
+  try { res = await fetch(API + (query ? "?" + query : ""), opts); }
+  catch (e) { throw new Error("Can't reach the book list. Check your internet and try again."); }
+  let j; try { j = await res.json(); } catch (e) { throw new Error("The book system didn't answer properly. Ask the owner to check the Apps Script deployment."); }
+  if (!j.ok) throw new Error(j.error || "Something went wrong.");
+  return j.data;
+}
+const showErr = m => { app.innerHTML = `<div class="msg err">${esc(m)}</div>`; };
+const status = b => b.out ? (b.overdue ? '<span class="pill late">Overdue</span>' : '<span class="pill out">Borrowed</span>') : '<span class="pill in">Available</span>';
+const note = (m, bad) => { const n = document.getElementById("note"); if (n) n.innerHTML = m ? `<div class="msg${bad ? " err" : ""}">${esc(m)}</div>` : ""; };
+
+/* ---------- Home: list of books ---------- */
+async function home() {
+  try {
+    const d = await api("action=list");
+    app.innerHTML = `<h1>Book shelf</h1><p class="mute">Borrowers scan the QR code stuck inside a book, which opens that book's borrow form.</p>
+      <p class="noprint"><a class="lbtn" href="${esc(HERE)}?page=labels">🖨 Print QR labels for the books</a></p>
+      <div class="list">${d.books.map(b => `<a href="${esc(HERE)}?book=${encodeURIComponent(b.id)}"><span><b>${esc(b.title)}</b>${b.author ? ` <span class="mute">· ${esc(b.author)}</span>` : ""}${b.out ? `<br><span class="mute">Due back ${esc(b.due)}</span>` : ""}</span>${status(b)}</a>`).join("")}</div>`;
+  } catch (e) { showErr(e.message); }
+}
+
+/* ---------- One book: borrow or return ---------- */
+async function book(id) {
+  let d; try { d = await api("action=book&id=" + encodeURIComponent(id)); } catch (e) { showErr(e.message); return; }
+  const b = d.book;
+  if (!b) { showErr("This QR code is not one of the books (" + id + ")."); return; }
+  const head = `<div class="hd"><small>${esc(b.id)}</small><h2>${esc(b.title)}</h2>${b.author ? `<div>${esc(b.author)}</div>` : ""}</div>`;
+  if (!b.out) {
+    app.innerHTML = `<p class="mute" style="margin:0">Book lending</p><div class="card">${head}<div class="bd">
+      <div>${status(b)}</div><p style="margin:0">Borrow this book for <b>${d.days} days</b>.</p>
+      <label>Your name<input id="nm" autocomplete="name" maxlength="60"></label>
+      ${d.askContact ? '<label>Phone number<input id="ct" type="tel" autocomplete="tel" maxlength="40"></label>' : ""}
+      ${d.askEmail ? '<label>Email (optional – to also get the receipt by email)<input id="em" type="email" autocomplete="email" maxlength="100"></label>' : ""}
+      <button id="go">Borrow this book</button><div id="note"></div></div></div>`;
+    const go = document.getElementById("go");
+    go.onclick = async () => {
+      const nm = document.getElementById("nm").value.trim();
+      const ct = document.getElementById("ct"), em = document.getElementById("em");
+      if (!nm) { note("Please type your name.", true); document.getElementById("nm").focus(); return; }
+      note(""); go.disabled = true; go.innerHTML = '<span class="spin"></span>Saving…';
+      try {
+        const r = await api("", {action: "lend", id, name: nm, contact: ct ? ct.value : "", email: em ? em.value.trim() : ""});
+        done(r, em ? em.value.trim() : "");
+      } catch (e) { go.disabled = false; go.textContent = "Borrow this book"; note(e.message, true); }
+    };
+  } else {
+    app.innerHTML = `<p class="mute" style="margin:0">Book lending</p><div class="card">${head}<div class="bd">
+      <div>${status(b)}</div><p style="margin:0">Borrowed by <b>${esc(b.who)}</b>, due back <b>${esc(b.due)}</b>.</p>
+      <hr style="border:0;border-top:1px solid var(--line);width:100%"><p class="mute" style="margin:0">Giving it back? The owner marks it returned:</p>
+      ${d.needPin ? '<label>Owner PIN<input id="pin" type="password" inputmode="numeric" autocomplete="off"></label>' : ""}
+      <button id="ret" class="ghost">Mark as returned</button><div id="note"></div></div></div>`;
+    const ret = document.getElementById("ret");
+    ret.onclick = async () => {
+      const p = document.getElementById("pin");
+      ret.disabled = true; ret.innerHTML = '<span class="spin"></span>Saving…';
+      try {
+        const r = await api("", {action: "return", id, pin: p ? p.value : ""});
+        app.innerHTML = `<div class="card"><div class="hd"><small>${esc(id)}</small><h2>${esc(r.title)}</h2></div><div class="bd"><div class="big">Back on the shelf ✓</div><p style="margin:0">Thanks for returning it.</p></div></div>`;
+      } catch (e) { ret.disabled = false; ret.textContent = "Mark as returned"; note(e.message, true); }
+    };
+  }
+}
+
+/* ---------- After borrowing: receipt ---------- */
+function done(r, email) {
+  app.innerHTML = `<div class="card"><div class="hd"><small>${esc(r.id)} · ${esc(r.no)}</small><h2>${esc(r.title)}</h2></div><div class="bd">
+    <div class="big">Enjoy the book, ${esc(r.name.split(" ")[0])}!</div>
+    <div class="due">Please return by<b>${esc(r.due)}</b><small>dd/mm/yyyy</small></div>
+    <button id="dl">📄 Download PDF receipt</button>
+    <button id="op" class="ghost">Open receipt</button>
+    <p class="mute" style="margin:0">Download it or open it, then save or share it so you remember the date.</p>
+    ${r.emailed ? `<div class="msg">We also emailed the receipt to ${esc(email)}.</div>` : email ? `<div class="msg">The email couldn't be sent, so please download the receipt.</div>` : ""}
+    </div></div>`;
+  let pdf = null;
+  const make = () => pdf || (pdf = receiptPdf(r));
+  const file = "Receipt " + r.no + " " + r.title.replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 40) + ".pdf";
+  document.getElementById("dl").onclick = () => { try { make().save(file); } catch (e) { alert("Couldn't make the PDF: " + e.message); } };
+  document.getElementById("op").onclick = () => { try { const u = make().output("bloburl"); if (!window.open(u, "_blank")) location.href = u; } catch (e) {} };
+}
+
+// Draw the receipt on a canvas (works for any language), then put it in an A5 PDF.
+function receiptPdf(r) {
+  const W = 1240, H = 1754, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"), F = "Archivo, -apple-system, Roboto, 'Segoe UI', 'Noto Sans', Arial, sans-serif";
+  const wrap = (t, maxW, font) => { x.font = font; const words = String(t).split(" "), lines = []; let line = "";
+    for (const w of words) { const test = line ? line + " " + w : w; if (x.measureText(test).width > maxW && line) { lines.push(line); line = w; } else line = test; }
+    lines.push(line); return lines; };
+  x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
+  const tl = wrap(r.title, W - 200, "bold 64px " + F).slice(0, 3);
+  const hh = 190 + tl.length * 76 + (r.author ? 60 : 0);
+  x.fillStyle = "#2747d6"; x.fillRect(0, 0, W, hh);
+  x.fillStyle = "#fff"; x.font = "bold 30px " + F; x.fillText("BOOK LOAN RECEIPT", 100, 120);
+  x.font = "bold 64px " + F; tl.forEach((l, i) => x.fillText(l, 100, 210 + i * 76));
+  if (r.author) { x.font = "36px " + F; x.fillText(r.author, 100, 210 + tl.length * 76 + 10); }
+  let y = hh + 110;
+  [["Receipt no.", r.no], ["Book ID", r.id], ["Borrower", r.name], ["Borrowed on", r.lent]].forEach(([k, v]) => {
+    x.fillStyle = "#5d6370"; x.font = "36px " + F; x.fillText(k, 100, y);
+    x.fillStyle = "#15171c"; x.font = "bold 40px " + F; x.fillText(wrap(v, W - 640, "bold 40px " + F)[0], 540, y);
+    x.strokeStyle = "#dfe2e8"; x.lineWidth = 2; x.beginPath(); x.moveTo(100, y + 34); x.lineTo(W - 100, y + 34); x.stroke();
+    y += 96;
+  });
+  y += 30;
+  x.strokeStyle = "#d8361f"; x.lineWidth = 8; x.strokeRect(100, y, W - 200, 330);
+  x.fillStyle = "#d8361f"; x.textAlign = "center";
+  x.font = "bold 36px " + F; x.fillText("PLEASE RETURN BY", W / 2, y + 85);
+  x.font = "bold 130px " + F; x.fillText(r.due, W / 2, y + 225);
+  x.fillStyle = "#5d6370"; x.font = "30px " + F; x.fillText("(dd/mm/yyyy)", W / 2, y + 285);
+  x.textAlign = "left"; y += 420;
+  if (r.owner || r.ownerPhone) {
+    x.fillStyle = "#15171c"; x.font = "36px " + F;
+    x.fillText("Book owner: " + [r.owner, r.ownerPhone].filter(Boolean).join(" · "), 100, y); y += 70;
+  }
+  x.fillStyle = "#777"; x.font = "30px " + F; x.fillText("Thank you for taking good care of this book.", 100, y);
+  const pdf = new jspdf.jsPDF({unit: "mm", format: "a5"});
+  pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 148, 210);
+  pdf.setProperties({title: "Book loan receipt " + r.no});
+  return pdf;
+}
+
+/* ---------- QR labels (they always point at this page) ---------- */
+async function labels() {
+  try {
+    const d = await api("action=list");
+    app.innerHTML = `<div class="noprint"><h1>QR labels</h1><p class="mute">Print this page (Ctrl+P or Cmd+P), cut out each label and stick it inside its book.</p><p><button id="pr" style="width:auto">Print labels</button></p></div>
+      <div class="labels">${d.books.map(b => { const q = qrcode(0, "M"); q.addData(HERE + "?book=" + b.id); q.make();
+        return `<div class="lab">${q.createSvgTag({cellSize: 4, margin: 2, scalable: true})}<b>${esc(b.title)}</b><span>${esc(b.id)} · scan to borrow</span></div>`; }).join("")}</div>`;
+    document.getElementById("pr").onclick = () => window.print();
+  } catch (e) { showErr(e.message); }
+}
+
+if (params.get("page") === "labels") labels();
+else if (params.get("book")) book(params.get("book").toUpperCase().trim());
+else home();
+}
+</script>
+</body>
+</html>
